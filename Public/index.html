@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>GreenStack Dashboard</title>
+  <style>
+    body { font-family: sans-serif; background: #0f172a; color: #e5e7eb; }
+    h1 { color: #22c55e; }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { padding: 8px; border-bottom: 1px solid #334155; }
+  </style>
+</head>
+<body>
+  <h1>GreenStack – Live Carbon Telemetry</h1>
+  <p id="system"></p>
+
+  <table>
+    <thead>
+      <tr><th>Process</th><th>Power (W)</th><th>CO₂ (g/s)</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+<script>
+async function update() {
+  const res = await fetch("/api/telemetry");
+  const data = await res.json();
+
+  document.getElementById("system").innerText =
+    `System Power: ${data.system.power_w} W | CO₂: ${data.system.co2_gps} g/s`;
+
+  const rows = data.processes.map(p =>
+    `<tr><td>${p.name}</td><td>${p.power_w}</td><td>${p.co2_gps}</td></tr>`
+  ).join("");
+
+  document.getElementById("rows").innerHTML = rows;
+}
+
+setInterval(update, 1000);
+update();
+</script>
+</body>
+</html>
