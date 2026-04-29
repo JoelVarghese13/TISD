@@ -4,7 +4,7 @@ import requests
 import os
 import sys
 
-API = "http://localhost:3000/api/telemetry"
+API                  = "http://localhost:3000/api/telemetry"
 WAIT_SECONDS_AFTER_RUN = 2
 
 
@@ -29,7 +29,7 @@ def snapshot_energy():
     """
     Read system accumulated energy (Wh).
     """
-    r = requests.get(API, timeout=2)
+    r    = requests.get(API, timeout=2)
     data = r.json()
     return data["system"]["energy_wh"]
 
@@ -51,7 +51,6 @@ def run_algorithm(script_name, label):
 
     energy_before = snapshot_energy()
 
-    # Run algorithm
     result = subprocess.run(
         ["python", script_name],
         stdout=subprocess.DEVNULL,
@@ -62,13 +61,14 @@ def run_algorithm(script_name, label):
     if result.returncode != 0:
         raise RuntimeError(f"{label} failed to execute")
 
+    # Wait for sensor.py to complete its next sample cycle
+    # before taking the after-snapshot.
     time.sleep(WAIT_SECONDS_AFTER_RUN)
 
     energy_after = snapshot_energy()
+    energy_used  = energy_after - energy_before
 
-    energy_used = energy_after - energy_before
     print(f"{label} energy: {energy_used:.6f} Wh")
-
     return energy_used
 
 
@@ -76,6 +76,7 @@ def run_algorithm(script_name, label):
 
 if __name__ == "__main__":
     print("=== GreenStack Algorithm Energy Benchmark ===")
+    print("CPU: Intel Core i3-1115G4 | TDP: 15W | Carbon intensity: 716 g/kWh")
 
     wait_for_backend()
 
@@ -90,9 +91,11 @@ if __name__ == "__main__":
         print("\nWARNING: Non-positive energy detected. Increase workload size.")
         sys.exit(1)
 
-    ratio = energy_b / energy_a
+    ratio    = energy_b / energy_a
+    saving   = (1 - ratio) * 100
 
     print("\n=== RESULT ===")
     print(f"Algorithm A energy: {energy_a:.6f} Wh")
     print(f"Algorithm B energy: {energy_b:.6f} Wh")
-    print(f"Energy ratio (B / A): {ratio:.2f}×")
+    print(f"Energy ratio (B / A): {ratio:.4f}x")
+    print(f"Algorithm B is {saving:.1f}% more energy efficient than Algorithm A")

@@ -2,41 +2,251 @@
 <html>
 <head>
   <title>GreenStack Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
   <style>
-    body { font-family: sans-serif; background: #0f172a; color: #e5e7eb; }
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 1100px;
+      margin: auto;
+    }
+
     h1 { color: #22c55e; }
-    table { width: 100%; border-collapse: collapse; }
-    td, th { padding: 8px; border-bottom: 1px solid #334155; }
+
+    .meta {
+      font-size: 12px;
+      color: #64748b;
+      margin-bottom: 20px;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 15px;
+      margin-bottom: 20px;
+    }
+
+    .card {
+      background: #020617;
+      padding: 15px;
+      border-radius: 12px;
+    }
+
+    .card h3 {
+      font-size: 13px;
+      color: #94a3b8;
+      margin: 0;
+    }
+
+    .card p {
+      font-size: 20px;
+      margin: 5px 0 0;
+      font-weight: bold;
+    }
+
+    .box {
+      background: #1e293b;
+      padding: 12px;
+      border-radius: 10px;
+      margin-bottom: 10px;
+    }
+
+    .alert {
+      background: #7f1d1d;
+      padding: 12px;
+      border-radius: 10px;
+      margin-bottom: 15px;
+      display: none;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #020617;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    th, td { padding: 10px; }
+    th { color: #94a3b8; }
+    tr { border-bottom: 1px solid #1e293b; }
+
+    .top-row {
+      background: rgba(239, 68, 68, 0.2);
+    }
+
+    canvas {
+      margin-top: 25px;
+      background: #020617;
+      padding: 15px;
+      border-radius: 12px;
+    }
   </style>
 </head>
+
 <body>
-  <h1>GreenStack – Live Carbon Telemetry</h1>
-  <p id="system"></p>
+<div class="container">
+
+  <h1>GreenStack Dashboard</h1>
+  <p class="meta">
+    CPU: Intel Core i3-1115G4 &nbsp;|&nbsp;
+    TDP: 15W &nbsp;|&nbsp;
+    Carbon intensity: 716 g CO₂/kWh (CEA CO₂ Baseline Database v19.0, FY 2022-23)
+  </p>
+
+  <div class="cards">
+    <div class="card"><h3>Power</h3><p id="power">--</p></div>
+    <div class="card"><h3>CO₂ Rate</h3><p id="co2rate">--</p></div>
+    <div class="card"><h3>Total CO₂</h3><p id="totalco2">--</p></div>
+  </div>
+
+  <div id="alert" class="alert">
+    High emissions detected
+  </div>
+
+  <div id="top" class="box">
+    Top Polluting App: --
+  </div>
 
   <table>
     <thead>
-      <tr><th>Process</th><th>Power (W)</th><th>CO₂ (g/s)</th></tr>
+      <tr>
+        <th>Process</th>
+        <th>Power (W)</th>
+        <th>CO₂/s (g)</th>
+        <th>Total CO₂ (g)</th>
+      </tr>
     </thead>
     <tbody id="rows"></tbody>
   </table>
 
+  <canvas id="co2Chart"></canvas>
+  <canvas id="barChart"></canvas>
+
+</div>
+
 <script>
-async function update() {
-  const res = await fetch("/api/telemetry");
-  const data = await res.json();
+  let lineChart, barChart;
+  let labels  = [];
+  let co2Data = [];
 
-  document.getElementById("system").innerText =
-    `System Power: ${data.system.power_w} W | CO₂: ${data.system.co2_gps} g/s`;
+  // CO2 rate threshold for alert — based on 15W TDP at 716 g/kWh
+  // Max possible: (15/1000) * 716 / 3600 ≈ 0.002983 g/s
+  // Alert at 60% of max = ~0.00179 g/s (adjusted down from 0.003 for 15W chip)
+  const ALERT_THRESHOLD = 0.00179;
 
-  const rows = data.processes.map(p =>
-    `<tr><td>${p.name}</td><td>${p.power_w}</td><td>${p.co2_gps}</td></tr>`
-  ).join("");
+  let lastNotificationTime = 0;
 
-  document.getElementById("rows").innerHTML = rows;
-}
+  if ("Notification" in window) {
+    Notification.requestPermission();
+  }
 
-setInterval(update, 1000);
-update();
+  function sendNotification(message) {
+    if (Notification.permission === "granted") {
+      new Notification("GreenStack Alert", { body: message });
+    }
+  }
+
+  function initCharts() {
+    const ctx = document.getElementById('co2Chart').getContext('2d');
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, 300);
+    gradient.addColorStop(0, "rgba(34,197,94,0.8)");
+    gradient.addColorStop(1, "rgba(34,197,94,0)");
+
+    lineChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: labels,
+        datasets: [{
+          label: 'Total CO₂ (g)',
+          data: co2Data,
+          fill: true,
+          backgroundColor: gradient,
+          borderColor: "#22c55e",
+          tension: 0.3
+        }]
+      }
+    });
+
+    const ctx2 = document.getElementById('barChart').getContext('2d');
+    barChart = new Chart(ctx2, {
+      type: 'bar',
+      data: {
+        labels: [],
+        datasets: [{
+          label: 'Total CO₂ per process (g)',
+          data: [],
+          backgroundColor: "rgba(34,197,94,0.6)"
+        }]
+      }
+    });
+  }
+
+  async function update() {
+    try {
+      const res  = await fetch("/api/telemetry");
+      const data = await res.json();
+
+      document.getElementById("power").innerText    = data.system.power_w    + " W";
+      document.getElementById("co2rate").innerText  = data.system.co2_gps    + " g/s";
+      document.getElementById("totalco2").innerText = data.system.total_co2_g + " g";
+
+      const isHigh = data.system.co2_gps > ALERT_THRESHOLD;
+      document.getElementById("alert").style.display = isHigh ? "block" : "none";
+
+      let topName = null;
+      if (data.top_process) {
+        topName = data.top_process.name;
+        document.getElementById("top").innerText =
+          `Top Polluting App: ${topName} (${data.top_process.total_co2_g} g CO₂)`;
+      }
+
+      if (isHigh && Date.now() - lastNotificationTime > 10000) {
+        sendNotification(`High CO₂ detected. Top process: ${topName}`);
+        lastNotificationTime = Date.now();
+      }
+
+      const rows = data.processes.map(p => {
+        const highlight = p.name === topName ? "top-row" : "";
+        return `<tr class="${highlight}">
+          <td>${p.name}</td>
+          <td>${p.power_w}</td>
+          <td>${p.co2_gps}</td>
+          <td>${p.total_co2_g}</td>
+        </tr>`;
+      }).join("");
+
+      document.getElementById("rows").innerHTML = rows;
+
+      labels.push('');
+      co2Data.push(data.system.total_co2_g);
+
+      if (labels.length > 25) {
+        labels.shift();
+        co2Data.shift();
+      }
+
+      lineChart.update();
+
+      barChart.data.labels                    = data.processes.map(p => p.name);
+      barChart.data.datasets[0].data          = data.processes.map(p => p.total_co2_g);
+      barChart.update();
+
+    } catch (err) {
+      console.error("Update failed:", err);
+    }
+  }
+
+  initCharts();
+  setInterval(update, 1000);
 </script>
+
 </body>
 </html>

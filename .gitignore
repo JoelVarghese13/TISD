@@ -1,0 +1,7 @@
+node_modules/
+__pycache__/
+*.pyc
+telemetry.json
+benchmark_results.json
+reset.flag
+.env
